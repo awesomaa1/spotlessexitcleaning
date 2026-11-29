@@ -250,9 +250,9 @@ export type FormState = {
 }
 
 const initial: FormState = {
-  frequency: "Fortnightly",
+  frequency: "One-off",
   listings: "1",
-  turnovers: "Weekly",
+  turnovers: "Just once (one-off clean)",
   linenSupply: false,
   linenItems: [],
   linenVolume: "A few loads",
@@ -664,10 +664,17 @@ function BookingStep({
                   </div>
                 ))}
               </div>
+              {f.turnovers && (
+                <p className="text-[11.5px] text-white/70 pt-0.5">
+                  Turnover requirement: {f.turnovers}
+                </p>
+              )}
             </div>
           ) : (
             <p className="ff-geist text-[12px] sm:text-[13px] text-white/75 mt-0.5">
               {f.propertyType} {service !== "linen" ? `· ${f.bedrooms} Bed · ${f.bathrooms} Bath` : ""}
+              {service === "house" && f.frequency ? ` · ${f.frequency}` : ""}
+              {service === "airbnb" && f.turnovers ? ` · ${f.turnovers}` : ""}
             </p>
           )}
           <div className="mt-3 sm:mt-4">
@@ -1208,7 +1215,13 @@ export default function QuoteForm({
       airbnbListingsBreakdown: airbnbBreakdown,
       suburb: f.suburb,
       address: f.address,
-      frequency: service === "house" ? f.frequency : "",
+      frequency:
+        service === "house"
+          ? f.frequency
+          : service === "airbnb"
+            ? f.turnovers
+            : "",
+      turnovers: service === "airbnb" ? f.turnovers : "",
       extras: uniqueExtras,
       addonDetails: f.additionalServices.map((addon) => ({
         service: addon,
@@ -1610,6 +1623,7 @@ export default function QuoteForm({
                                       value={f.turnovers}
                                       onChange={(v) => set("turnovers", v)}
                                       options={[
+                                        "Just once (one-off clean)",
                                         "A few per month",
                                         "Weekly",
                                         "Several per week",

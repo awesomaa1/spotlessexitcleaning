@@ -111,6 +111,7 @@ export type ProformaProps = {
     bedrooms: string
     bathrooms: string
     frequency: string
+    turnovers?: string
     preferredDate: string
     moveOutDate: string
     listings?: string
@@ -421,6 +422,9 @@ export default function ProformaModal({
                 )}
                 {service === "house" && f.frequency && (
                   <p className="text-muted mt-0.5">Frequency: {f.frequency}</p>
+                )}
+                {service === "airbnb" && f.turnovers && (
+                  <p className="text-muted mt-0.5">Turnovers: {f.turnovers}</p>
                 )}
                 {(f.preferredDate || f.moveOutDate) && (
                   <p className="text-muted mt-0.5">
