@@ -7,7 +7,9 @@ export const assets = {
   reviewerBlair: "/assets/db95c.png",
   star: "/assets/0f64e.svg",
   logoWordmark: "/assets/a106b.svg",
+  logoWordmarkDark: "/assets/logo-dark.svg",
   logoRule: "/assets/52b75.svg",
+  logoRuleTeal: "/assets/logo-rule-teal.svg",
   phoneIcon: "/assets/86f3b.svg",
   arrowIcon: "/assets/25b86.svg",
 }

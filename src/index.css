@@ -136,3 +136,22 @@
     animation-duration: 0.01ms !important;
   }
 }
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #proforma-document,
+  #proforma-document * {
+    visibility: visible;
+  }
+  #proforma-document {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    margin: 0;
+    padding: 16px !important;
+    background: #ffffff !important;
+  }
+}

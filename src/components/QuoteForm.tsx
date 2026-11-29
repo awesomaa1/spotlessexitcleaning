@@ -14,6 +14,7 @@ import {
 } from "../data/content"
 import Button, { Eyebrow } from "./Button"
 import { Check } from "./Icons"
+import ProformaModal from "./ProformaModal"
 import { panel, panelInner, panelWrap, sectionY } from "./layout"
 
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -63,15 +64,32 @@ const housePrices: Record<string, PriceRange> = {
 /** Optional additional cleaning services & pricing */
 const additionalServicePrices: Record<string, number> = {
   "Carpet steam clean": 80,
+  "Steam Cleaning": 80,
   "Oven deep clean": 55,
+  "Kitchen exhaust / rangehood": 40,
   "Inside fridge & freezer": 25,
   "Window tracks & screens": 40,
   "Wall spot cleaning": 35,
+  "Wall Cleaning": 35,
   "Inside cupboards & cabinets": 35,
   "Balcony / patio clean": 30,
 }
 
 const leaseAddonPrices = additionalServicePrices
+
+/** Unit labels for add-on services */
+const addonUnits: Record<string, { singular: string; plural: string }> = {
+  "Carpet steam clean": { singular: "area", plural: "areas" },
+  "Steam Cleaning": { singular: "area", plural: "areas" },
+  "Oven deep clean": { singular: "oven", plural: "ovens" },
+  "Kitchen exhaust / rangehood": { singular: "unit", plural: "units" },
+  "Inside fridge & freezer": { singular: "fridge", plural: "fridges" },
+  "Window tracks & screens": { singular: "room", plural: "rooms" },
+  "Wall spot cleaning": { singular: "room", plural: "rooms" },
+  "Wall Cleaning": { singular: "room", plural: "rooms" },
+  "Inside cupboards & cabinets": { singular: "room", plural: "rooms" },
+  "Balcony / patio clean": { singular: "balcony", plural: "balconies" },
+}
 
 /** Linen-service prices per item type */
 const linenItemPrices: Record<string, number> = {
@@ -95,9 +113,15 @@ function computeEstimate(
 ): PriceRange | null {
   if (!service) return null
 
-  // Calculate add-on total from chosen additional services
+  // Calculate add-on total from chosen additional services and their quantities
   const addonTotal = (f.additionalServices ?? []).reduce(
-    (acc, extra) => acc + (additionalServicePrices[extra] ?? 0),
+    (acc, extra) => {
+      const qty =
+        f.addonQuantities?.[extra] && f.addonQuantities[extra] > 0
+          ? f.addonQuantities[extra]
+          : 1
+      return acc + (additionalServicePrices[extra] ?? 0) * qty
+    },
     0,
   )
 
@@ -112,11 +136,34 @@ function computeEstimate(
   }
 
   if (service === "airbnb") {
-    const base = airbnbPrices[f.bedrooms] ?? null
-    if (!base) return null
+    const count = getAirbnbCount(f.listings)
+    if (count <= 1 || !f.airbnbListings || f.airbnbListings.length === 0) {
+      const base = airbnbPrices[f.bedrooms] ?? null
+      if (!base) return null
+      return {
+        min: base.min + addonTotal,
+        max: base.max + addonTotal,
+      }
+    }
+
+    let minTotal = 0
+    let maxTotal = 0
+    for (let i = 0; i < count; i++) {
+      const listing = f.airbnbListings[i] || {
+        propertyType: f.propertyType || "House",
+        bedrooms: f.bedrooms || "2",
+        bathrooms: f.bathrooms || "1",
+      }
+      const base = airbnbPrices[listing.bedrooms] ?? airbnbPrices["2"]
+      if (base) {
+        minTotal += base.min
+        maxTotal += base.max
+      }
+    }
+
     return {
-      min: base.min + addonTotal,
-      max: base.max + addonTotal,
+      min: minTotal + addonTotal,
+      max: maxTotal + addonTotal,
     }
   }
 
@@ -154,11 +201,26 @@ function computeEstimate(
   return null
 }
 
+export function getAirbnbCount(listings: string): number {
+  if (listings === "5+" || listings === "5" || listings === "More than 10") return 5
+  if (listings === "4" || listings === "4–10") return 4
+  if (listings === "3") return 3
+  if (listings === "2" || listings === "2–3") return 2
+  const parsed = parseInt(listings, 10)
+  return isNaN(parsed) || parsed < 1 ? 1 : Math.min(parsed, 10)
+}
+
+export type AirbnbListing = {
+  propertyType: string
+  bedrooms: string
+  bathrooms: string
+}
+
 /* ─────────────────────────────────────────────────────────────────────────────
    FORM STATE
 ───────────────────────────────────────────────────────────────────────────── */
 
-type FormState = {
+export type FormState = {
   frequency: string
   listings: string
   turnovers: string
@@ -169,6 +231,8 @@ type FormState = {
   moveOutDate: string
   leaseExtras: string[]
   additionalServices: string[]
+  carpetSteamQuantity: number
+  addonQuantities: Record<string, number>
   customAdditionalService: string
   propertyType: string
   bedrooms: string
@@ -181,6 +245,8 @@ type FormState = {
   contactMethod: string
   notes: string
   preferredDate: string
+  airbnbListings: AirbnbListing[]
+  airbnbSameDetails: boolean
 }
 
 const initial: FormState = {
@@ -194,6 +260,8 @@ const initial: FormState = {
   moveOutDate: "",
   leaseExtras: [],
   additionalServices: [],
+  carpetSteamQuantity: 1,
+  addonQuantities: {},
   customAdditionalService: "",
   propertyType: "House",
   bedrooms: "2",
@@ -206,6 +274,14 @@ const initial: FormState = {
   contactMethod: "Phone",
   notes: "",
   preferredDate: "",
+  airbnbListings: [
+    { propertyType: "House", bedrooms: "2", bathrooms: "1" },
+    { propertyType: "Apartment / unit", bedrooms: "1", bathrooms: "1" },
+    { propertyType: "House", bedrooms: "3", bathrooms: "2" },
+    { propertyType: "House", bedrooms: "2", bathrooms: "1" },
+    { propertyType: "House", bedrooms: "2", bathrooms: "1" },
+  ],
+  airbnbSameDetails: false,
 }
 
 type Errors = Partial<Record<"service" | "suburb" | "name" | "address" | "email" | "phone" | "linenItems", string>>
@@ -419,10 +495,12 @@ function EstimatePanel({
   estimate,
   service,
   frequency,
+  onOpenProforma,
 }: {
   estimate: PriceRange | null
   service: ServiceId | null
   frequency: string
+  onOpenProforma?: () => void
 }) {
   if (!service) return null
 
@@ -505,6 +583,36 @@ function EstimatePanel({
           ))}
         </div>
       )}
+
+      {hasEstimate && onOpenProforma && (
+        <div className="mt-4 pt-3.5 border-t border-teal/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <p className="ff-geist text-[12px] text-muted">
+            Want an itemized calculation with full scope of work?
+          </p>
+          <button
+            type="button"
+            onClick={onOpenProforma}
+            className="ff-geist-medium inline-flex items-center justify-center gap-1.5 rounded-full border border-teal/20 bg-white/90 px-3.5 py-1.5 text-[12px] text-teal shadow-2xs transition-all hover:border-teal/40 hover:bg-white hover:-translate-y-0.5 active:translate-y-0"
+          >
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+              <line x1="16" y1="13" x2="8" y2="13" />
+              <line x1="16" y1="17" x2="8" y2="17" />
+            </svg>
+            <span>Download Estimate Sheet (PNG / PDF)</span>
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -522,6 +630,7 @@ function BookingStep({
   service,
   status,
   onBack,
+  onOpenProforma,
 }: {
   f: FormState
   set: <K extends keyof FormState>(k: K, v: FormState[K]) => void
@@ -531,6 +640,7 @@ function BookingStep({
   service: ServiceId | null
   status: "idle" | "sending" | "sent"
   onBack: () => void
+  onOpenProforma?: () => void
 }) {
   const selected = services.find((s) => s.id === service)
   return (
@@ -542,6 +652,24 @@ function BookingStep({
           <p className="ff-geist-semibold mt-0.5 text-[16px] sm:text-[18px]">
             {selected?.name}
           </p>
+          {service === "airbnb" && getAirbnbCount(f.listings) > 1 ? (
+            <div className="mt-2 space-y-1 text-[12px] text-white/90">
+              <span className="ff-geist-medium text-turquoise-glow">
+                Portfolio of {getAirbnbCount(f.listings)} Properties:
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mt-1">
+                {f.airbnbListings.slice(0, getAirbnbCount(f.listings)).map((l, i) => (
+                  <div key={i} className="rounded-lg bg-white/10 px-2.5 py-1 text-[11.5px] border border-white/10">
+                    <strong>Listing {i + 1}:</strong> {l.bedrooms} Bed · {l.bathrooms} Bath ({l.propertyType})
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <p className="ff-geist text-[12px] sm:text-[13px] text-white/75 mt-0.5">
+              {f.propertyType} {service !== "linen" ? `· ${f.bedrooms} Bed · ${f.bathrooms} Bath` : ""}
+            </p>
+          )}
           <div className="mt-3 sm:mt-4">
             <p className="ff-geist text-[11px] sm:text-[12px] uppercase tracking-wider text-white/60">
               Estimated price
@@ -560,14 +688,21 @@ function BookingStep({
             </p>
             {f.additionalServices.length > 0 && (
               <div className="mt-3 flex flex-wrap gap-1.5">
-                {f.additionalServices.map((addon) => (
-                  <span
-                    key={addon}
-                    className="ff-geist rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium text-turquoise-glow"
-                  >
-                    + {addon}
-                  </span>
-                ))}
+                {f.additionalServices.map((addon) => {
+                  const qty = f.addonQuantities?.[addon] || 1
+                  const unit = addonUnits[addon] || { singular: "item", plural: "items" }
+                  const unitLabel = qty === 1 ? unit.singular : unit.plural
+                  const label =
+                    qty > 1 ? `${addon} (${qty} ${unitLabel})` : addon
+                  return (
+                    <span
+                      key={addon}
+                      className="ff-geist rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium text-turquoise-glow"
+                    >
+                      + {label}
+                    </span>
+                  )
+                })}
                 {f.customAdditionalService.trim() && (
                   <span className="ff-geist rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium text-turquoise-glow">
                     + {f.customAdditionalService.trim()}
@@ -589,6 +724,36 @@ function BookingStep({
               ),
             )}
           </div>
+
+          {onOpenProforma && (
+            <div className="mt-4 pt-3.5 border-t border-white/15 flex flex-wrap items-center justify-between gap-3">
+              <span className="ff-geist text-[11px] sm:text-[12px] text-white/75">
+                Review full itemized rates, scope of work &amp; terms:
+              </span>
+              <button
+                type="button"
+                onClick={onOpenProforma}
+                className="ff-geist-medium inline-flex items-center gap-2 rounded-full bg-white/20 hover:bg-white/30 text-white px-3.5 py-1.5 text-[12px] transition-all hover:scale-[1.02] active:scale-95"
+              >
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <polyline points="14 2 14 8 20 8" />
+                  <line x1="16" y1="13" x2="8" y2="13" />
+                  <line x1="16" y1="17" x2="8" y2="17" />
+                </svg>
+                <span>Download Estimate Sheet (PNG / PDF)</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -751,21 +916,160 @@ export default function QuoteForm({
   const [errors, setErrors] = useState<Errors>({})
   const [status, setStatus] = useState<"idle" | "sending" | "sent">("idle")
   const [step, setStep] = useState<"quote" | "booking">("quote")
+  const [showProforma, setShowProforma] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
   const successRef = useRef<HTMLDivElement>(null)
 
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) =>
     setF((prev) => ({ ...prev, [k]: v }))
+
+  const updateAddonQty = (extra: string, delta: number) => {
+    setF((prev) => {
+      const current = prev.addonQuantities?.[extra] || 1
+      const nextQty = Math.max(1, current + delta)
+      return {
+        ...prev,
+        addonQuantities: {
+          ...prev.addonQuantities,
+          [extra]: nextQty,
+        },
+        ...(extra === "Carpet steam clean" || extra === "Steam Cleaning"
+          ? { carpetSteamQuantity: nextQty }
+          : {}),
+      }
+    })
+  }
+
   const toggle = (
     k: "linenItems" | "leaseExtras" | "additionalServices",
     v: string,
   ) =>
-    setF((prev) => ({
-      ...prev,
-      [k]: prev[k].includes(v)
+    setF((prev) => {
+      const exists = prev[k].includes(v)
+      const nextList = exists
         ? prev[k].filter((x) => x !== v)
-        : [...prev[k], v],
-    }))
+        : [...prev[k], v]
+
+      const nextQuantities = { ...prev.addonQuantities }
+      if (k === "additionalServices") {
+        if (exists) {
+          delete nextQuantities[v]
+        } else {
+          nextQuantities[v] = 1
+        }
+      }
+
+      return {
+        ...prev,
+        [k]: nextList,
+        addonQuantities: nextQuantities,
+        ...(v === "Carpet steam clean" || v === "Steam Cleaning"
+          ? { carpetSteamQuantity: 1 }
+          : {}),
+      }
+    })
+
+  const updateAirbnbListing = (index: number, key: keyof AirbnbListing, value: string) => {
+    setF((prev) => {
+      const currentListings = [...(prev.airbnbListings || [])]
+      while (currentListings.length <= index) {
+        currentListings.push({
+          propertyType: prev.propertyType || "House",
+          bedrooms: prev.bedrooms || "2",
+          bathrooms: prev.bathrooms || "1",
+        })
+      }
+
+      if (prev.airbnbSameDetails) {
+        const updated = currentListings.map((l) => ({
+          ...l,
+          [key]: value,
+        }))
+        return {
+          ...prev,
+          airbnbListings: updated,
+          ...(key === "bedrooms" && index === 0 ? { bedrooms: value } : {}),
+          ...(key === "bathrooms" && index === 0 ? { bathrooms: value } : {}),
+          ...(key === "propertyType" && index === 0 ? { propertyType: value } : {}),
+        }
+      }
+
+      currentListings[index] = {
+        ...currentListings[index],
+        [key]: value,
+      }
+
+      return {
+        ...prev,
+        airbnbListings: currentListings,
+        ...(key === "bedrooms" && index === 0 ? { bedrooms: value } : {}),
+        ...(key === "bathrooms" && index === 0 ? { bathrooms: value } : {}),
+        ...(key === "propertyType" && index === 0 ? { propertyType: value } : {}),
+      }
+    })
+  }
+
+  const toggleAirbnbSameDetails = (same: boolean) => {
+    setF((prev) => {
+      if (same) {
+        const baseListing = prev.airbnbListings?.[0] || {
+          propertyType: prev.propertyType || "House",
+          bedrooms: prev.bedrooms || "2",
+          bathrooms: prev.bathrooms || "1",
+        }
+        const updated = (prev.airbnbListings || []).map(() => ({
+          ...baseListing,
+        }))
+        return {
+          ...prev,
+          airbnbSameDetails: true,
+          airbnbListings: updated,
+        }
+      }
+      return {
+        ...prev,
+        airbnbSameDetails: false,
+      }
+    })
+  }
+
+  // When switching service to/from End of Lease, ensure add-on options are sanitized
+  useEffect(() => {
+    if (service === "lease") {
+      setF((prev) => {
+        const leaseOptions = ["Steam Cleaning", "Wall Cleaning"]
+        const sanitized = prev.additionalServices
+          .map((s) => {
+            if (s === "Carpet steam clean") return "Steam Cleaning"
+            if (s === "Wall spot cleaning") return "Wall Cleaning"
+            return s
+          })
+          .filter((s) => leaseOptions.includes(s))
+
+        const quantities = { ...prev.addonQuantities }
+        Object.keys(quantities).forEach((k) => {
+          if (!leaseOptions.includes(k)) {
+            delete quantities[k]
+          }
+        })
+        if (prev.additionalServices.includes("Carpet steam clean") && !quantities["Steam Cleaning"]) {
+          quantities["Steam Cleaning"] = prev.carpetSteamQuantity || 1
+        }
+
+        const isUnchanged =
+          sanitized.length === prev.additionalServices.length &&
+          sanitized.every((v, i) => v === prev.additionalServices[i])
+
+        if (isUnchanged) return prev
+
+        return {
+          ...prev,
+          additionalServices: sanitized,
+          addonQuantities: quantities,
+        }
+      })
+    }
+  }, [service])
 
   useEffect(() => {
     if (status === "sent") successRef.current?.focus()
@@ -848,8 +1152,14 @@ export default function QuoteForm({
       ? `$${estimate.min} – $${estimate.max} AUD`
       : "Contact for quote"
 
+    const formattedServices = f.additionalServices.map((addon) => {
+      const qty = f.addonQuantities?.[addon] || 1
+      const unit = addonUnits[addon] || { singular: "item", plural: "items" }
+      const unitLabel = qty === 1 ? unit.singular : unit.plural
+      return qty > 1 ? `${addon} (${qty} ${unitLabel})` : addon
+    })
     const allExtras = [
-      ...f.additionalServices,
+      ...formattedServices,
       ...f.leaseExtras,
       f.customAdditionalService.trim()
         ? `Custom: ${f.customAdditionalService.trim()}`
@@ -858,16 +1168,58 @@ export default function QuoteForm({
     const uniqueExtras = Array.from(new Set(allExtras)).join(", ")
 
     // Shared booking payload
+    const airbnbCount = service === "airbnb" ? getAirbnbCount(f.listings) : 1
+    const airbnbBreakdown =
+      service === "airbnb" && airbnbCount > 1
+        ? f.airbnbListings
+            .slice(0, airbnbCount)
+            .map(
+              (l, i) =>
+                `Listing ${i + 1}: ${l.propertyType}, ${l.bedrooms} beds, ${l.bathrooms} baths`,
+            )
+            .join(" | ")
+        : ""
+
     const sheetPayload = {
       service: selectedService?.name ?? service ?? "",
       estimate: estimateText,
-      propertyType: f.propertyType,
-      bedrooms: service !== "linen" ? f.bedrooms : "N/A",
-      bathrooms: service !== "linen" ? f.bathrooms : "N/A",
+      propertyType:
+        service === "airbnb" && airbnbCount > 1
+          ? `${airbnbCount} Airbnb listings`
+          : f.propertyType,
+      bedrooms:
+        service === "airbnb" && airbnbCount > 1
+          ? f.airbnbListings
+              .slice(0, airbnbCount)
+              .map((l, i) => `L${i + 1}: ${l.bedrooms}`)
+              .join(", ")
+          : service !== "linen"
+            ? f.bedrooms
+            : "N/A",
+      bathrooms:
+        service === "airbnb" && airbnbCount > 1
+          ? f.airbnbListings
+              .slice(0, airbnbCount)
+              .map((l, i) => `L${i + 1}: ${l.bathrooms}`)
+              .join(", ")
+          : service !== "linen"
+            ? f.bathrooms
+            : "N/A",
+      airbnbListingsBreakdown: airbnbBreakdown,
       suburb: f.suburb,
       address: f.address,
       frequency: service === "house" ? f.frequency : "",
       extras: uniqueExtras,
+      addonDetails: f.additionalServices.map((addon) => ({
+        service: addon,
+        quantity: f.addonQuantities?.[addon] || 1,
+        total: (additionalServicePrices[addon] ?? 0) * (f.addonQuantities?.[addon] || 1),
+      })),
+      carpetSteamQuantity: f.additionalServices.includes("Carpet steam clean")
+        ? f.addonQuantities?.["Carpet steam clean"] || 1
+        : f.additionalServices.includes("Steam Cleaning")
+          ? f.addonQuantities?.["Steam Cleaning"] || 1
+          : 0,
       linenItems: service === "linen" ? f.linenItems.join(", ") : "",
       moveOutDate: service === "lease" ? f.moveOutDate : "",
       preferredDate: f.preferredDate,
@@ -953,6 +1305,7 @@ export default function QuoteForm({
 
   const selected = services.find((s) => s.id === service)
   const showRooms = service !== "linen"
+  const airbnbCount = service === "airbnb" ? getAirbnbCount(f.listings) : 1
 
   return (
     <section
@@ -1102,6 +1455,14 @@ export default function QuoteForm({
                       as="button"
                       type="button"
                       variant="outline"
+                      onClick={() => setShowProforma(true)}
+                    >
+                      Download Proforma Invoice
+                    </Button>
+                    <Button
+                      as="button"
+                      type="button"
+                      variant="outline"
                       onClick={reset}
                     >
                       Start a new request
@@ -1212,12 +1573,31 @@ export default function QuoteForm({
                                     <Select
                                       id={fid("listings")}
                                       value={f.listings}
-                                      onChange={(v) => set("listings", v)}
+                                      onChange={(v) => {
+                                        set("listings", v)
+                                        const count = getAirbnbCount(v)
+                                        setF((prev) => {
+                                          const current = [...(prev.airbnbListings || [])]
+                                          while (current.length < count) {
+                                            current.push({
+                                              propertyType: prev.propertyType || "House",
+                                              bedrooms: prev.bedrooms || "2",
+                                              bathrooms: prev.bathrooms || "1",
+                                            })
+                                          }
+                                          return {
+                                            ...prev,
+                                            listings: v,
+                                            airbnbListings: current,
+                                          }
+                                        })
+                                      }}
                                       options={[
                                         "1",
-                                        "2–3",
-                                        "4–10",
-                                        "More than 10",
+                                        "2",
+                                        "3",
+                                        "4",
+                                        "5+",
                                       ]}
                                     />
                                   </Field>
@@ -1340,54 +1720,195 @@ export default function QuoteForm({
                         />
                         <div className="space-y-6">
                           {showRooms && (
-                            <>
-                              <Segmented
-                                legend="Property type"
-                                name="propertyType"
-                                options={[
-                                  "House",
-                                  "Apartment / unit",
-                                  "Townhouse",
-                                ]}
-                                value={f.propertyType}
-                                onChange={(v) => set("propertyType", v)}
-                              />
-                              <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3.5 sm:gap-5">
-                                <Field
-                                  label="Bedrooms"
-                                  htmlFor={fid("bedrooms")}
-                                >
-                                  <Select
-                                    id={fid("bedrooms")}
-                                    value={f.bedrooms}
-                                    onChange={(v) => set("bedrooms", v)}
-                                    options={[
-                                      "Studio",
-                                      "1",
-                                      "2",
-                                      "3",
-                                      "4",
-                                      "5+",
-                                    ]}
-                                  />
-                                </Field>
-                                <Field
-                                  label="Bathrooms"
-                                  htmlFor={fid("bathrooms")}
-                                >
-                                  <Select
-                                    id={fid("bathrooms")}
-                                    value={f.bathrooms}
-                                    onChange={(v) => set("bathrooms", v)}
-                                    options={["1", "2", "3", "4+"]}
-                                  />
-                                </Field>
+                            service === "airbnb" && airbnbCount > 1 ? (
+                              <div className="space-y-4">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 sm:p-4 rounded-[14px] bg-teal/5 border border-teal/15">
+                                  <div>
+                                    <p className="ff-geist-medium text-[13px] sm:text-[14px] text-teal">
+                                      Configuring {airbnbCount} Airbnb listings
+                                    </p>
+                                    <p className="ff-geist text-[11px] sm:text-[12px] text-muted">
+                                      Choose bedrooms &amp; bathrooms independently for each property
+                                    </p>
+                                  </div>
+
+                                  <label className="flex items-center gap-2 cursor-pointer select-none text-[12px] sm:text-[13px] ff-geist-medium text-teal bg-white border border-teal/20 rounded-full px-3.5 py-1.5 shadow-2xs hover:bg-sand/60 transition-colors shrink-0">
+                                    <input
+                                      type="checkbox"
+                                      checked={f.airbnbSameDetails}
+                                      onChange={(e) => toggleAirbnbSameDetails(e.target.checked)}
+                                      className="size-4 accent-[#123f4a] rounded cursor-pointer"
+                                    />
+                                    <span>Use same details for all listings</span>
+                                  </label>
+                                </div>
+
+                                {f.airbnbSameDetails ? (
+                                  <div className="rounded-[16px] border border-teal/15 bg-white p-4 sm:p-5 shadow-2xs space-y-4">
+                                    <div className="flex items-center justify-between border-b border-teal/10 pb-3">
+                                      <span className="ff-geist-bold text-[14px] text-teal">
+                                        All {airbnbCount} Listings (Shared Property Specs)
+                                      </span>
+                                      <span className="ff-geist text-[11px] text-muted">
+                                        Applied to Listing 1 through {airbnbCount}
+                                      </span>
+                                    </div>
+
+                                    <Segmented
+                                      legend="Property type"
+                                      name="airbnbSharedPropertyType"
+                                      options={["House", "Apartment / unit", "Townhouse"]}
+                                      value={f.airbnbListings?.[0]?.propertyType || f.propertyType}
+                                      onChange={(v) => updateAirbnbListing(0, "propertyType", v)}
+                                    />
+
+                                    <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3.5 sm:gap-5">
+                                      <Field label="Bedrooms per listing" htmlFor={fid("airbnbSharedBeds")}>
+                                        <Select
+                                          id={fid("airbnbSharedBeds")}
+                                          value={f.airbnbListings?.[0]?.bedrooms || f.bedrooms}
+                                          onChange={(v) => updateAirbnbListing(0, "bedrooms", v)}
+                                          options={["Studio", "1", "2", "3", "4", "5+"]}
+                                        />
+                                      </Field>
+                                      <Field label="Bathrooms per listing" htmlFor={fid("airbnbSharedBaths")}>
+                                        <Select
+                                          id={fid("airbnbSharedBaths")}
+                                          value={f.airbnbListings?.[0]?.bathrooms || f.bathrooms}
+                                          onChange={(v) => updateAirbnbListing(0, "bathrooms", v)}
+                                          options={["1", "2", "3", "4+"]}
+                                        />
+                                      </Field>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="space-y-4">
+                                    {Array.from({ length: airbnbCount }).map((_, idx) => {
+                                      const listing = f.airbnbListings?.[idx] || {
+                                        propertyType: f.propertyType || "House",
+                                        bedrooms: idx === 0 ? f.bedrooms || "2" : "1",
+                                        bathrooms: "1",
+                                      }
+                                      const price = airbnbPrices[listing.bedrooms]
+
+                                      return (
+                                        <div
+                                          key={idx}
+                                          className="rounded-[16px] border border-teal/15 bg-white p-4 sm:p-5 shadow-2xs space-y-4"
+                                        >
+                                          <div className="flex items-center justify-between border-b border-teal/10 pb-3">
+                                            <div className="flex items-center gap-2">
+                                              <span className="flex size-6 items-center justify-center rounded-full bg-teal text-white text-[12px] font-bold">
+                                                {idx + 1}
+                                              </span>
+                                              <span className="ff-geist-bold text-[14px] text-ink">
+                                                Listing {idx + 1}
+                                              </span>
+                                            </div>
+                                            {price && (
+                                              <span className="ff-geist-medium text-[11px] sm:text-[12px] text-teal bg-teal/5 px-2.5 py-1 rounded-full border border-teal/10">
+                                                Est: ${price.min}–${price.max} AUD / clean
+                                              </span>
+                                            )}
+                                          </div>
+
+                                          <Segmented
+                                            legend={`Listing ${idx + 1} Property type`}
+                                            name={`airbnbPropType_${idx}`}
+                                            options={["House", "Apartment / unit", "Townhouse"]}
+                                            value={listing.propertyType}
+                                            onChange={(v) => updateAirbnbListing(idx, "propertyType", v)}
+                                          />
+
+                                          <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3.5 sm:gap-5">
+                                            <Field
+                                              label={`Listing ${idx + 1} Bedrooms`}
+                                              htmlFor={fid(`airbnbBeds_${idx}`)}
+                                            >
+                                              <Select
+                                                id={fid(`airbnbBeds_${idx}`)}
+                                                value={listing.bedrooms}
+                                                onChange={(v) => updateAirbnbListing(idx, "bedrooms", v)}
+                                                options={["Studio", "1", "2", "3", "4", "5+"]}
+                                              />
+                                            </Field>
+                                            <Field
+                                              label={`Listing ${idx + 1} Bathrooms`}
+                                              htmlFor={fid(`airbnbBaths_${idx}`)}
+                                            >
+                                              <Select
+                                                id={fid(`airbnbBaths_${idx}`)}
+                                                value={listing.bathrooms}
+                                                onChange={(v) => updateAirbnbListing(idx, "bathrooms", v)}
+                                                options={["1", "2", "3", "4+"]}
+                                              />
+                                            </Field>
+                                          </div>
+                                        </div>
+                                      )
+                                    })}
+                                  </div>
+                                )}
                               </div>
-                            </>
+                            ) : (
+                              <>
+                                <Segmented
+                                  legend="Property type"
+                                  name="propertyType"
+                                  options={[
+                                    "House",
+                                    "Apartment / unit",
+                                    "Townhouse",
+                                  ]}
+                                  value={f.propertyType}
+                                  onChange={(v) => set("propertyType", v)}
+                                />
+                                <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3.5 sm:gap-5">
+                                  <Field
+                                    label="Bedrooms"
+                                    htmlFor={fid("bedrooms")}
+                                  >
+                                    <Select
+                                      id={fid("bedrooms")}
+                                      value={f.bedrooms}
+                                      onChange={(v) => set("bedrooms", v)}
+                                      options={[
+                                        "Studio",
+                                        "1",
+                                        "2",
+                                        "3",
+                                        "4",
+                                        "5+",
+                                      ]}
+                                    />
+                                  </Field>
+                                  <Field
+                                    label="Bathrooms"
+                                    htmlFor={fid("bathrooms")}
+                                  >
+                                    <Select
+                                      id={fid("bathrooms")}
+                                      value={f.bathrooms}
+                                      onChange={(v) => set("bathrooms", v)}
+                                      options={["1", "2", "3", "4+"]}
+                                    />
+                                  </Field>
+                                </div>
+                              </>
+                            )
                           )}
                           <div data-field="suburb">
                             <Field
-                              label="Suburb or postcode"
+                              label={
+                                service === "airbnb" && airbnbCount > 1
+                                  ? "Primary suburb or area"
+                                  : "Suburb or postcode"
+                              }
+                              hint={
+                                service === "airbnb" && airbnbCount > 1
+                                  ? "Multiple suburbs can be separated by commas"
+                                  : undefined
+                              }
                               required
                               error={errors.suburb}
                               htmlFor={fid("suburb")}
@@ -1421,42 +1942,143 @@ export default function QuoteForm({
                                 Optional
                               </span>
                             </div>
+
+                            {service === "lease" && (
+                              <div className="mb-3.5 rounded-[12px] border border-teal/20 bg-teal/5 p-3 sm:px-4 text-[12px] sm:text-[13px] text-teal flex items-start gap-2.5">
+                                <span className="text-base leading-none text-teal">✓</span>
+                                <p className="ff-geist leading-snug">
+                                  <strong className="ff-geist-medium">Included in your standard End of Lease Clean:</strong> Full kitchen, inside oven &amp; stove, rangehood, bathrooms, shower screens, toilets &amp; deep inspection clean.
+                                </p>
+                              </div>
+                            )}
+
+                            {service === "house" && (
+                              <div className="mb-3.5 rounded-[12px] border border-teal/20 bg-teal/5 p-3 sm:px-4 text-[12px] sm:text-[13px] text-teal flex items-start gap-2.5">
+                                <span className="text-base leading-none text-teal">ℹ</span>
+                                <p className="ff-geist leading-snug">
+                                  <strong className="ff-geist-medium">Standard House Cleaning Kitchen Scope:</strong> Covers bench tops, splashbacks, sink &amp; exterior wipe down. <strong className="ff-geist-medium">Inside oven</strong> and <strong className="ff-geist-medium">kitchen exhaust / rangehood</strong> are not included in the standard clean and can be selected below as optional extras.
+                                </p>
+                              </div>
+                            )}
+
                             <p className="ff-geist mb-3 text-[13px] text-muted">
-                              Select any extra services you would like included:
+                              {service === "lease"
+                                ? "Select optional specialized extras for your bond clean:"
+                                : "Select any extra services you would like included:"}
                             </p>
                             <CheckChips
                               id={fid("additionalServices")}
                               legend="Add-on services"
-                              options={[
-                                "Oven deep clean",
-                                "Carpet steam clean",
-                                "Inside fridge & freezer",
-                                "Window tracks & screens",
-                                "Wall spot cleaning",
-                                "Inside cupboards & cabinets",
-                                "Balcony / patio clean",
-                              ]}
+                              options={
+                                service === "lease"
+                                  ? ["Steam Cleaning", "Wall Cleaning"]
+                                  : [
+                                      "Oven deep clean",
+                                      "Kitchen exhaust / rangehood",
+                                      "Carpet steam clean",
+                                      "Inside fridge & freezer",
+                                      "Window tracks & screens",
+                                      "Wall spot cleaning",
+                                      "Inside cupboards & cabinets",
+                                      "Balcony / patio clean",
+                                    ]
+                              }
                               values={f.additionalServices}
                               onToggle={(v) => toggle("additionalServices", v)}
                             />
 
+                            {/* Selected add-ons with dynamic quantity steppers */}
                             {f.additionalServices.length > 0 && (
-                              <div className="mt-3 rounded-[14px] bg-sand/80 p-3.5 sm:p-4 text-[13px]">
-                                <p className="ff-geist-medium mb-2 text-ink">
-                                  Selected add-ons:
-                                </p>
-                                <div className="space-y-1.5">
-                                  {f.additionalServices.map((extra) => (
-                                    <div
-                                      key={extra}
-                                      className="ff-geist flex justify-between text-muted"
-                                    >
-                                      <span>{extra}</span>
-                                      <span className="ff-geist-medium text-teal">
-                                        +${additionalServicePrices[extra] ?? 0} AUD
-                                      </span>
-                                    </div>
-                                  ))}
+                              <div className="mt-3.5 rounded-[16px] border border-teal/15 bg-sand/70 p-3.5 sm:p-4.5 text-[13px] transition-all duration-200">
+                                <div className="flex items-center justify-between mb-3">
+                                  <p className="ff-geist-medium text-[13px] sm:text-[14px] text-ink">
+                                    Selected add-ons &amp; quantities:
+                                  </p>
+                                  <span className="ff-geist text-[11px] sm:text-[12px] text-muted">
+                                    Adjust quantities below
+                                  </span>
+                                </div>
+
+                                <div className="space-y-2.5">
+                                  {f.additionalServices.map((extra) => {
+                                    const qty = f.addonQuantities?.[extra] || 1
+                                    const unitPrice = additionalServicePrices[extra] ?? 0
+                                    const unit = addonUnits[extra] || { singular: "item", plural: "items" }
+                                    const unitLabel = qty === 1 ? unit.singular : unit.plural
+                                    const total = unitPrice * qty
+
+                                    return (
+                                      <div
+                                        key={extra}
+                                        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-[12px] bg-white p-3 sm:px-4 sm:py-3 border border-teal/10 shadow-xs"
+                                      >
+                                        <div className="min-w-0">
+                                          <p className="ff-geist-medium text-[13px] sm:text-[14px] leading-tight text-ink truncate">
+                                            {extra}
+                                          </p>
+                                          <p className="ff-geist text-[11px] sm:text-[12px] text-muted">
+                                            ${unitPrice} AUD per {unit.singular}
+                                            {extra === "Steam Cleaning" && " (carpet or upholstery steam cleaning)"}
+                                            {extra === "Wall Cleaning" && " (additional wall wash & spot removal)"}
+                                            {extra === "Oven deep clean" && " (interior oven cavity, racks & glass)"}
+                                            {extra === "Kitchen exhaust / rangehood" && " (exhaust filters degreased & rangehood wiped)"}
+                                          </p>
+                                        </div>
+
+                                        <div className="flex items-center justify-between sm:justify-end gap-3 pt-1.5 sm:pt-0 border-t border-teal/5 sm:border-0 shrink-0">
+                                          {/* Stepper with - and + */}
+                                          <div className="flex items-center rounded-full border border-teal/20 bg-sand/60 p-0.5 shadow-xs">
+                                            <button
+                                              type="button"
+                                              onClick={() => updateAddonQty(extra, -1)}
+                                              disabled={qty <= 1}
+                                              aria-label={`Decrease ${extra} quantity`}
+                                              className="flex size-7 items-center justify-center rounded-full text-teal transition-colors hover:bg-white active:scale-95 disabled:cursor-not-allowed disabled:opacity-30"
+                                            >
+                                              <svg
+                                                width="11"
+                                                height="11"
+                                                viewBox="0 0 24 24"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                strokeWidth="2.5"
+                                                strokeLinecap="round"
+                                              >
+                                                <path d="M5 12h14" />
+                                              </svg>
+                                            </button>
+
+                                            <span className="ff-geist-bold min-w-[32px] text-center text-[12px] sm:text-[13px] text-teal select-none px-1">
+                                              {qty} {unitLabel}
+                                            </span>
+
+                                            <button
+                                              type="button"
+                                              onClick={() => updateAddonQty(extra, 1)}
+                                              aria-label={`Increase ${extra} quantity`}
+                                              className="flex size-7 items-center justify-center rounded-full text-teal transition-colors hover:bg-white active:scale-95"
+                                            >
+                                              <svg
+                                                width="11"
+                                                height="11"
+                                                viewBox="0 0 24 24"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                strokeWidth="2.5"
+                                                strokeLinecap="round"
+                                              >
+                                                <path d="M12 5v14m-7-7h14" />
+                                              </svg>
+                                            </button>
+                                          </div>
+
+                                          <span className="ff-geist-semibold min-w-[75px] text-right text-[13px] sm:text-[14px] text-teal whitespace-nowrap">
+                                            +${total} AUD
+                                          </span>
+                                        </div>
+                                      </div>
+                                    )
+                                  })}
                                 </div>
                               </div>
                             )}
@@ -1483,6 +2105,7 @@ export default function QuoteForm({
                           estimate={estimate}
                           service={service}
                           frequency={f.frequency}
+                          onOpenProforma={() => setShowProforma(true)}
                         />
                       </div>
 
@@ -1511,6 +2134,7 @@ export default function QuoteForm({
                       service={service}
                       status={status}
                       onBack={() => setStep("quote")}
+                      onOpenProforma={() => setShowProforma(true)}
                     />
                   )}
                 </form>
@@ -1519,6 +2143,15 @@ export default function QuoteForm({
           </div>
         </div>
       </div>
+
+      {/* Proforma Invoice Modal */}
+      <ProformaModal
+        isOpen={showProforma}
+        onClose={() => setShowProforma(false)}
+        service={service}
+        estimate={estimate}
+        f={f}
+      />
     </section>
   )
 }
